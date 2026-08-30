@@ -190,6 +190,37 @@
         from { transform: scale(0.3); opacity: 0; }
         to   { transform: scale(1); opacity: 1; }
     }
+    /* 見当が大きすぎたとき、右のかけ算の筆算ぜんたいにかける大きな✗
+       （まん中のマスに入れて、3マス×3マスぶんに広げる） */
+    .big-x {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: calc(var(--cell-size) * 2.9);
+        height: calc(var(--cell-size) * 2.9);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
+        z-index: 5;
+        animation: bigXPop 0.35s ease-out;
+    }
+    .big-x::before, .big-x::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 50%;
+        width: 100%;
+        height: 8px;
+        margin-top: -4px;
+        background: #e53935;
+        border-radius: 5px;
+        opacity: 0.85;
+    }
+    .big-x::before { transform: rotate(42deg); }
+    .big-x::after  { transform: rotate(-42deg); }
+    @keyframes bigXPop {
+        from { transform: translate(-50%, -50%) scale(0.3); opacity: 0; }
+        to   { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    }
     
     .settings label {
         font-size: 1.1rem;
@@ -1701,6 +1732,7 @@ const tenDot = (n, dec) => {
     return (dec === 0) ? t : t.slice(0, t.length - dec) + '.' + t.slice(t.length - dec);
 };
 let multBoxShift = 0;      // 右の補助計算を何マス右にずらすか（わられる数が長いとき用）
+let multBoxTurn = 0;       // 右のかけ算の筆算を何回書いたか。上→下→上→… と場所を入れかえるのに使う
 
 // 固定したい問題がプールの中にあれば取り出す（pool は配列でも {key:配列} でもよい）
 function findForced(pool) {
@@ -4091,25 +4123,26 @@ function drawShousuuOne(d, L) {
     } else if (d.act === 'slots') {
         renderDpSlots(d.row);        // あまりの行に「小数点をうつところ」を出す
     } else if (d.act === 'multEst') {
-        // 見当でかけ算 → 積が大きすぎる → ✗ → 立てなおしへ
+        // 見当でかけ算 → 積が大きすぎる → かけ算の筆算ぜんたいに大きな✗ → 立てなおしへ
         const st = L.steps[d.step], cur = state, v = d.val;
+        const boxRow = nextMultBoxRow(L);
         renderMultBox(v, v * divisor, () => {
-            showWrongXAt(st.prodRow, st.col + 1);
+            showBigX(boxRow);
             setTimeout(() => { if (state === cur) { state = cur + 1; updateUI(); } }, 1600);
-        }, st.prodRow, st.col, (d.step % 2 === 0) ? 0 : 4);
+        }, st.prodRow, st.col, boxRow);
     } else if (d.act === 'redo') {
-        // ✗・大きすぎた積・その回のかけ算を消して、うっすら見当をのこした箱にする
+        // 大きすぎた積だけを消して、うっすら見当をのこした箱にする。
+        //   ✗をつけたかけ算の筆算は消さずに残す（次のかけ算はその下に書かれる）
         const st = L.steps[d.step];
-        clearMultBox((d.step % 2 === 0) ? 0 : 4);
         h5clearProduct(st.col, st.prodRow, st.col + 1);
         document.getElementById(`cell-r${L.qRow}-c${st.col}`).innerHTML =
             '<div class="box-input"><span class="ghost-num">' + d.val + '</span></div>';
     } else if (d.act === 'mult') {
         // 補助計算（わる数×たてた商）→ 積をわり算の筆算へおろす
-        //   置き場所は上（r0〜）と下（r4〜）の2つ。3回目は上を書きかえて使う。
+        //   置き場所は上（r0〜）と下（r4〜）の2つ。書くたびに入れかわり、3回目は上を書きかえて使う。
         const st = L.steps[d.step], cur = state;
         const next = () => { if (state === cur) { state = cur + 1; updateUI(); } };
-        const boxRow = ((d.step % 2 === 0) ? 0 : 4) + L.qRow;
+        const boxRow = nextMultBoxRow(L);
         if (divisor >= 10) renderMultBox(st.qd, st.prod, next, st.prodRow, st.col, boxRow);
         else renderMultBox1(st.qd, st.prod, next, st.prodRow, st.col, boxRow);
     } else if (d.act === 'diff') {
@@ -4865,6 +4898,21 @@ function clearMultBox(boxRow) {
         el.innerText = '';
         el.classList.remove('border-bottom', 'border-hidden', 'fade-in');
     });
+}
+
+// 右のかけ算の筆算を、次にどこへ書くかを決める（上 → 下 → 上 → … と入れかわる）。
+//   ✗をつけた筆算は消さずに残し、その下に次を書く。もう一度✗になったら上を消して書きかえる。
+function nextMultBoxRow(L) {
+    const boxRow = ((multBoxTurn % 2 === 0) ? 0 : 4) + L.qRow;
+    multBoxTurn++;
+    clearMultBox(boxRow);   // 前にそこにあった筆算（✗つきのものも）を消してから書く
+    return boxRow;
+}
+
+// かけ算の筆算ぜんたいに、大きな✗をかける（まん中のマスに入れて3マス×3マスに広げる）
+function showBigX(boxRow) {
+    const el = document.getElementById(`cell-r${boxRow + 1}-c${7 + multBoxShift}`);
+    if (el && !el.querySelector('.big-x')) el.insertAdjacentHTML('beforeend', '<span class="big-x"></span>');
 }
 
 // 大きすぎたときの✗を、わられる数の下の積の右に出す
@@ -6155,6 +6203,7 @@ function initGame() {
     dpLayer.classList.toggle('show', isShou(mode) || mode === 'karishou' || isKake(mode) || isTen(mode) || isMis(mode));
     // わられる数が右にのびる問題（0.212÷53 など）は、右の補助計算を1マスずらす
     multBoxShift = (isShou(mode) && shouLay.cols[shouLay.cols.length - 1] >= 5) ? 1 : 0;
+    multBoxTurn = 0;       // かけ算の筆算は、また上から書きはじめる
     shouBusy = false;
     // 仮の商モード：たてる〜おろすの代わりにヒントボタンを出す。上はチュートリアルでなく難易度ボタン
     document.querySelector('.controls').classList.toggle('kari-mode', mode === 'karishou');
